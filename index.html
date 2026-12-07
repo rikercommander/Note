@@ -10,26 +10,44 @@
 :root[data-theme="dark"]{--bg:#141412;--fg:#f1efe8;--mute:#9a978d;--card:#1f1f1c;--line:#37352f;--ok:#3ddc84}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
-main{width:100%;max-width:440px;padding:20px;text-align:center}
-.chord{font-size:clamp(64px,22vw,110px);font-weight:700;line-height:1.05;letter-spacing:-1px;min-height:1.05em;white-space:nowrap}
+main{width:100%;max-width:440px;height:100%;box-sizing:border-box;padding:12px 20px;text-align:center;display:flex;flex-direction:column}
+.half{flex:1;display:flex;flex-direction:column;justify-content:center;min-height:0}
+.half+.half{border-top:1px solid var(--line)}
+.tag{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin-bottom:6px}
+.chord{font-size:clamp(52px,17vw,84px);font-weight:700;line-height:1.05;letter-spacing:-1px;min-height:1.05em;white-space:nowrap}
 .sub{margin-top:10px;font-size:18px;color:var(--mute);min-height:1.4em}
-.bars{display:flex;gap:4px;height:110px;margin:34px 0 0;align-items:flex-end}
+.bars{display:flex;gap:4px;height:64px;margin:18px 0 0;align-items:flex-end}
 .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
 .fill{width:100%;min-height:3px;height:3px;border-radius:4px;background:var(--line);transition:height .12s linear,background .15s}
 .col.on .fill{background:var(--ok)}
 .col span{display:block;margin-top:6px;font-size:10px;color:var(--mute)}
 .col.on span{color:var(--fg);font-weight:600}
-.status{margin-top:28px;font-size:15px;color:var(--mute);min-height:1.4em}
+.status{margin-top:14px;font-size:14px;color:var(--mute);min-height:1.4em}
+.note{font-size:clamp(64px,20vw,96px);font-weight:700;line-height:1;min-height:1em;letter-spacing:-1px}
+.oct{font-size:.3em;color:var(--mute);font-weight:500;letter-spacing:0}
+.freq{margin-top:6px;font-size:18px;color:var(--mute);font-variant-numeric:tabular-nums;min-height:1.4em}
+.meter{position:relative;height:12px;margin:22px 8px 0;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.meter::before{content:"";position:absolute;left:50%;top:-5px;bottom:-5px;width:2px;background:var(--line)}
+.needle{position:absolute;top:-4px;width:6px;height:18px;margin-left:-3px;border-radius:3px;background:var(--mute);left:50%;transition:left .08s linear,background .15s}
 button{margin-top:16px;font:inherit;font-size:17px;padding:14px 24px;border-radius:12px;border:0;background:var(--fg);color:var(--bg);display:none}
 </style>
 </head>
 <body>
 <main>
+<section class="half">
+  <div class="tag">Accordo</div>
   <div class="chord" id="chord">–</div>
   <div class="sub" id="sub"></div>
   <div class="bars" id="bars"></div>
+</section>
+<section class="half">
+  <div class="tag">Nota singola</div>
+  <div class="note" id="note">–</div>
+  <div class="freq" id="freq"></div>
+  <div class="meter"><div class="needle" id="needle"></div></div>
   <div class="status" id="status">Avvio del microfono…</div>
   <button id="btn">Attiva il microfono</button>
+</section>
 </main>
 <script>
 const NOMI=['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
@@ -47,6 +65,36 @@ const cols=[];
 NOMI.forEach(n=>{const c=document.createElement('div');c.className='col';c.innerHTML='<div class="fill"></div><span>'+n+'</span>';$('bars').appendChild(c);cols.push(c)});
 let ctx,analyser,tbuf,spec,started=false,starting=false,last=0,quiet=0,cand='',candN=0;
 const sm=new Float32Array(12);
+let nHold=0;
+function yin(b,sr){
+  const half=b.length>>1,d=new Float32Array(half);
+  const maxTau=Math.min(half-1,Math.floor(sr/50)),minTau=Math.floor(sr/1500);
+  for(let t=1;t<=maxTau;t++){let s=0;for(let i=0;i<half;i++){const x=b[i]-b[i+t];s+=x*x}d[t]=s}
+  let run=0;d[0]=1;
+  for(let t=1;t<=maxTau;t++){run+=d[t];d[t]=d[t]*t/run}
+  let tau=-1;
+  for(let t=minTau;t<maxTau;t++){if(d[t]<0.15){while(t+1<maxTau&&d[t+1]<d[t])t++;tau=t;break}}
+  if(tau<0)return -1;
+  const a=d[tau-1],c=d[tau],e=d[tau+1>maxTau?tau:tau+1],den=a-2*c+e;
+  return sr/(tau+(den?0.5*(a-e)/den:0));
+}
+function noteStep(rms){
+  let f=-1;
+  if(rms>0.01)f=yin(tbuf.subarray(tbuf.length-4096),ctx.sampleRate);
+  if(f>0){
+    nHold=0;
+    const midi=69+12*Math.log2(f/440),r=Math.round(midi),cents=(midi-r)*100;
+    const n=((r%12)+12)%12,oct=Math.floor(r/12)-1,ok=Math.abs(cents)<5;
+    $('note').innerHTML=NOMI[n]+'<span class="oct">'+oct+'</span>';
+    $('freq').textContent=f.toFixed(1)+' Hz · '+(cents>=0?'+':'')+Math.round(cents)+' cent';
+    $('needle').style.left=(50+cents)+'%';
+    $('needle').style.background=ok?'var(--ok)':'var(--mute)';
+    $('note').style.color=ok?'var(--ok)':'var(--fg)';
+  }else if(++nHold>6){
+    $('note').textContent='–';$('freq').textContent='';$('note').style.color='var(--fg)';
+    $('needle').style.left='50%';$('needle').style.background='var(--mute)';
+  }
+}
 
 function best(ch){
   let b={sc:0};const nc=Math.hypot(...ch);
@@ -64,6 +112,7 @@ function frame(){
   analyser.getFloatTimeDomainData(tbuf);
   let rms=0;for(let i=0;i<tbuf.length;i++)rms+=tbuf[i]*tbuf[i];
   rms=Math.sqrt(rms/tbuf.length);
+  noteStep(rms);
   const ch=new Float32Array(12);
   if(rms>0.006){
     analyser.getFloatFrequencyData(spec);
@@ -95,12 +144,10 @@ function frame(){
     if(candN>=2){
       $('chord').textContent=NOMI[res.r]+res.t.s;
       $('sub').textContent=res.t.n+' · '+res.t.iv.map(([i])=>NOMI[(res.r+i)%12]).join(' ');
-      $('status').textContent='';
     }
   }else if(++quiet>6){
     cand='';candN=0;
     $('chord').textContent='–';$('sub').textContent='';
-    $('status').textContent='In ascolto…';
   }
 }
 
