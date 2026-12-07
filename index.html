@@ -65,7 +65,7 @@ const cols=[];
 NOMI.forEach(n=>{const c=document.createElement('div');c.className='col';c.innerHTML='<div class="fill"></div><span>'+n+'</span>';$('bars').appendChild(c);cols.push(c)});
 let ctx,analyser,tbuf,spec,started=false,starting=false,last=0,quiet=0,cand='',candN=0;
 const sm=new Float32Array(12);
-let nHold=0;
+let nHold=0,stream,raf;
 function yin(b,sr){
   const half=b.length>>1,d=new Float32Array(half);
   const maxTau=Math.min(half-1,Math.floor(sr/50)),minTau=Math.floor(sr/1500);
@@ -152,7 +152,7 @@ function frame(){
 }
 
 function loop(now){
-  requestAnimationFrame(loop);
+  raf=requestAnimationFrame(loop);
   if(now-last<100)return;last=now;
   frame();
 }
@@ -163,7 +163,7 @@ async function start(){
   $('status').textContent='In attesa del permesso del microfono…';
   setTimeout(()=>{if(starting&&!started){starting=false;$('status').textContent='Nessuna risposta dal microfono: questo ambiente non mostra la richiesta di permesso.';$('btn').style.display='inline-block'}},6000);
   try{
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     ctx=new (window.AudioContext||window.webkitAudioContext)();
     if(ctx.state==='suspended')await ctx.resume();
     const src=ctx.createMediaStreamSource(stream);
@@ -171,16 +171,30 @@ async function start(){
     src.connect(analyser);
     tbuf=new Float32Array(analyser.fftSize);
     spec=new Float32Array(analyser.frequencyBinCount);
-    started=true;starting=false;$('btn').style.display='none';
+    started=true;starting=false;
+    $('btn').textContent='Disattiva il microfono';$('btn').style.display='inline-block';
     $('status').textContent='In ascolto…';
-    requestAnimationFrame(loop);
+    raf=requestAnimationFrame(loop);
   }catch(e){
     starting=false;
     $('status').textContent='Microfono bloccato ('+(e&&e.name?e.name:'errore')+'). Consenti l’accesso e riprova.';
     $('btn').style.display='inline-block';
   }
 }
-$('btn').addEventListener('click',start);
+function stop(){
+  cancelAnimationFrame(raf);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  if(ctx)ctx.close();
+  started=false;stream=null;
+  sm.fill(0);cand='';candN=0;quiet=0;nHold=0;
+  cols.forEach(c=>{c.firstChild.style.height='3%';c.classList.remove('on')});
+  $('chord').textContent='–';$('sub').textContent='';
+  $('note').textContent='–';$('note').style.color='var(--fg)';$('freq').textContent='';
+  $('needle').style.left='50%';$('needle').style.background='var(--mute)';
+  $('status').textContent='Microfono spento.';
+  $('btn').textContent='Attiva il microfono';
+}
+$('btn').addEventListener('click',()=>started?stop():start());
 document.addEventListener('pointerdown',start,{once:true});
 start();
 </script>
